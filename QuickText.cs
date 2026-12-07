@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -45,16 +46,56 @@ namespace QuickText
 
     static class Store
     {
-        static readonly string Folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"QuickText");
-        static readonly string PathName=Path.Combine(Folder,"shortcuts.txt");
-        internal static List<ShortcutItem> Load(){
-            var r=new List<ShortcutItem>();
-            if(!File.Exists(PathName)){
-                r.Add(new ShortcutItem{Text="✓",Key=Keys.D1,Modifiers=Keys.Control|Keys.Alt});
-                r.Add(new ShortcutItem{Text="→",Key=Keys.D2,Modifiers=Keys.Control|Keys.Alt});
-                r.Add(new ShortcutItem{Text="★",Key=Keys.D3,Modifiers=Keys.Control|Keys.Alt}); return r;
+        static readonly byte[] IncludedShortcuts = ReadIncludedShortcuts();
+        static readonly string Folder = GetSettingsFolder();
+        static readonly string PathName = Path.Combine(Folder, "shortcuts.txt");
+
+        static byte[] ReadIncludedShortcuts()
+        {
+            using (var resource = typeof(Store).Assembly.GetManifestResourceStream("QuickText.IncludedShortcuts"))
+            {
+                if (resource == null) return null;
+                using (var buffer = new MemoryStream())
+                {
+                    resource.CopyTo(buffer);
+                    return buffer.ToArray();
+                }
             }
-            foreach(string line in File.ReadAllLines(PathName,Encoding.UTF8)){
+        }
+
+        static string GetSettingsFolder()
+        {
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "QuickText");
+            if (IncludedShortcuts == null) return folder;
+
+            using (var sha = SHA256.Create())
+            {
+                string profile = BitConverter.ToString(sha.ComputeHash(IncludedShortcuts)).Replace("-", "");
+                return Path.Combine(folder, "profiles", profile);
+            }
+        }
+
+        internal static List<ShortcutItem> Load(){
+            if (File.Exists(PathName))
+            {
+                using (var reader = new StreamReader(PathName, Encoding.UTF8)) return ReadShortcuts(reader);
+            }
+            if (IncludedShortcuts != null)
+            {
+                using (var reader = new StreamReader(new MemoryStream(IncludedShortcuts), Encoding.UTF8)) return ReadShortcuts(reader);
+            }
+
+            return new List<ShortcutItem> {
+                new ShortcutItem{Text="✓",Key=Keys.D1,Modifiers=Keys.Control|Keys.Alt},
+                new ShortcutItem{Text="→",Key=Keys.D2,Modifiers=Keys.Control|Keys.Alt},
+                new ShortcutItem{Text="★",Key=Keys.D3,Modifiers=Keys.Control|Keys.Alt}
+            };
+        }
+
+        static List<ShortcutItem> ReadShortcuts(TextReader reader){
+            var r=new List<ShortcutItem>();
+            string line;
+            while((line=reader.ReadLine())!=null){
                 if(String.IsNullOrWhiteSpace(line)||line.StartsWith("#"))continue;
                 string[] f=line.Split(new[]{'\t'},3); int k,m;
                 if(f.Length!=3||!int.TryParse(f[0],out k)||!int.TryParse(f[1],out m))continue;
